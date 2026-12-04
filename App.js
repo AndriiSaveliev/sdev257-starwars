@@ -1,4 +1,7 @@
-// Module 05 Assignment 1: Star Wars Scroll
+// Module 05 Assignment 2: Star Wars Animation
+// Animation: list items fade in and slide up one after another
+// when a screen loads (Animated API, see FadeInItem below).
+// (Built on Module 05 Assignment 1: Star Wars Scroll)
 // Three screens: Planets, Films, Spaceships.
 // Each screen fetches a list from the Star Wars API (SWAPI).
 // The list is inside a ScrollView, so the user can scroll down.
@@ -10,6 +13,7 @@ import "react-native-gesture-handler";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Modal,
   Platform,
   Pressable,
@@ -139,6 +143,41 @@ function SearchBar({ placeholder }) {
   );
 }
 
+// ---------- Animation ----------
+
+// Wrapper that animates its children when they first appear:
+// opacity goes from 0 to 1 and the item slides up 20 pixels.
+// "index" adds a small delay, so items appear one after another.
+function FadeInItem({ index, children }) {
+  const opacity = useRef(new Animated.Value(0)).current; // start invisible
+  const translateY = useRef(new Animated.Value(20)).current; // start 20px lower
+
+  useEffect(() => {
+    const delay = index * 80; // 80 ms between items
+    // Run both animations at the same time
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 400,
+        delay,
+        useNativeDriver: Platform.OS !== "web", // native driver on phones
+      }),
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration: 400,
+        delay,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    ]).start();
+  }, []);
+
+  return (
+    <Animated.View style={{ opacity, transform: [{ translateY }] }}>
+      {children}
+    </Animated.View>
+  );
+}
+
 // ---------- Swipeable list item ----------
 
 // One item in the list. The user can swipe it left or right.
@@ -205,13 +244,15 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
     content = (
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
         <Text style={styles.hint}>Swipe an item left or right to see it</Text>
-        {data.map((item) => (
-          <SwipeableItem
-            key={item.url} // every SWAPI item has a unique url
-            title={item[titleKey]}
-            details={renderDetails(item)}
-            onSwipe={showItem}
-          />
+        {data.map((item, index) => (
+          // Each item fades in and slides up (animation)
+          <FadeInItem key={item.url} index={index}>
+            <SwipeableItem
+              title={item[titleKey]}
+              details={renderDetails(item)}
+              onSwipe={showItem}
+            />
+          </FadeInItem>
         ))}
       </ScrollView>
     );
