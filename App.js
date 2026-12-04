@@ -1,7 +1,8 @@
-// Module 05 Assignment 2: Star Wars Animation
-// Animation: list items fade in and slide up one after another
-// when a screen loads (Animated API, see FadeInItem below).
-// (Built on Module 05 Assignment 1: Star Wars Scroll)
+// Module 05 Assignment 3: Star Wars Image
+// Each screen has a space themed image on top. The image is lazy loaded:
+// a placeholder with a spinner is shown until the image is downloaded
+// (see LazyImage below). Images: NASA, public domain, from nasa.gov.
+// Earlier features: animation (FadeInItem), ScrollView, Swipeable items, search box.
 // Three screens: Planets, Films, Spaceships.
 // Each screen fetches a list from the Star Wars API (SWAPI).
 // The list is inside a ScrollView, so the user can scroll down.
@@ -15,6 +16,7 @@ import {
   ActivityIndicator,
   Animated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -29,7 +31,6 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
 import { Ionicons } from "@expo/vector-icons";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import Swipeable from "react-native-gesture-handler/Swipeable";
 
 // ---------- API ----------
 
@@ -73,7 +74,7 @@ function useSwapiList(resource) {
 // ---------- Reusable modal dialog ----------
 
 // Shows a title and a text in the middle of the screen with a Close button
-function InfoModal({ visible, title, text, onClose }) {
+function InfoModal({ visible, title, text, details, onClose }) {
   return (
     <Modal
       visible={visible}
@@ -85,6 +86,8 @@ function InfoModal({ visible, title, text, onClose }) {
         <View style={styles.modalBox}>
           <Text style={styles.modalTitle}>{title}</Text>
           <Text style={styles.modalText}>{text}</Text>
+          {/* Extra text under the name (only for list items) */}
+          {details ? <Text style={styles.modalDetails}>{details}</Text> : null}
           <Pressable style={styles.button} onPress={onClose}>
             <Text style={styles.buttonText}>Close</Text>
           </Pressable>
@@ -143,6 +146,64 @@ function SearchBar({ placeholder }) {
   );
 }
 
+// ---------- Images ----------
+
+// One space themed image for each screen (NASA images, public domain, hosted by NASA)
+const IMAGES = {
+  // The Blue Marble, Earth from Apollo 17
+  planets:
+    "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/solar/2023/09/i/IMG004849.jpg?w=800&h=800&fit=clip",
+  // Spiral galaxy NGC 4414, Hubble
+  films:
+    "https://assets.science.nasa.gov/content/dam/science/missions/hubble/releases/1999/06/STScI-01EVTA0S66QRSS8S167BW38W99.tif/jcr:content/renditions/800x660.jpg",
+  // Space Shuttle Columbia launch, STS-1
+  starships:
+    "https://www.nasa.gov/wp-content/uploads/2023/03/537129main_EC81-15508_full_full.jpg?w=800",
+};
+
+// Lazy loaded image.
+// While the image downloads, the user sees a dark placeholder with a spinner.
+// When the image is ready (onLoad), it fades in over the placeholder.
+// If the image cannot load (onError), the placeholder shows a message.
+function LazyImage({ uri, style }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const opacity = useRef(new Animated.Value(0)).current; // image starts hidden
+
+  // Called when the image is downloaded
+  const handleLoad = () => {
+    setLoaded(true);
+    Animated.timing(opacity, {
+      toValue: 1,
+      duration: 500,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  };
+
+  return (
+    <View style={[styles.imageBox, style]}>
+      {/* Placeholder: visible until the image is loaded */}
+      {!loaded && (
+        <View style={styles.imagePlaceholder}>
+          {failed ? (
+            <Text style={styles.info}>Image not available</Text>
+          ) : (
+            <ActivityIndicator color="#FFE81F" />
+          )}
+        </View>
+      )}
+      {/* The real image, shown with a fade in */}
+      <Animated.Image
+        source={{ uri }}
+        style={[styles.image, { opacity }]}
+        resizeMode="cover"
+        onLoad={handleLoad}
+        onError={() => setFailed(true)}
+      />
+    </View>
+  );
+}
+
 // ---------- Animation ----------
 
 // Wrapper that animates its children when they first appear:
@@ -169,7 +230,7 @@ function FadeInItem({ index, children }) {
         useNativeDriver: Platform.OS !== "web",
       }),
     ]).start();
-  }, []);
+  }, [index, opacity, translateY]);
 
   return (
     <Animated.View style={{ opacity, transform: [{ translateY }] }}>
@@ -181,32 +242,71 @@ function FadeInItem({ index, children }) {
 // ---------- Swipeable list item ----------
 
 // One item in the list. The user can swipe it left or right.
-// When the swipe is open, onSwipe is called with the item text.
-function SwipeableItem({ title, details, onSwipe }) {
-  const swipeRef = useRef(null); // used to close the swipe after the action
+// Swipe is made with PanResponder and Animated (built into React Native).
+// If the item is swiped far enough, onSwipe is called with the item text,
+// and the item springs back to its place.
+// A tap on the item also shows the modal (helpful in the web preview).
+const SWIPE_DISTANCE = 80; // how far (px) the user must swipe
 
-  // Gray area that appears behind the item while swiping
-  const renderAction = (label) => (
-    <View style={styles.swipeAction}>
-      <Text style={styles.swipeActionText}>{label}</Text>
-    </View>
-  );
+function SwipeableItem({ title, details, onSwipe }) {
+  const translateX = useRef(new Animated.Value(0)).current; // item position
+
+  // Keep the newest onSwipe and title for the PanResponder callbacks
+  const onSwipeRef = useRef(onSwipe);
+  onSwipeRef.current = onSwipe;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
+
+  // Move the item back to its start position
+  const springBack = () => {
+    Animated.spring(translateX, {
+      toValue: 0,
+      useNativeDriver: false,
+    }).start();
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      // Start the swipe only for a horizontal move, so vertical scroll still works
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        Math.abs(gesture.dx) > 10 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+      // Move the item with the finger
+      onPanResponderMove: (_, gesture) => {
+        translateX.setValue(gesture.dx);
+      },
+      // Finger is up: check the distance
+      onPanResponderRelease: (_, gesture) => {
+        if (Math.abs(gesture.dx) > SWIPE_DISTANCE) {
+          onSwipeRef.current(titleRef.current, detailsRef.current); // show the modal
+        }
+        springBack();
+      },
+      onPanResponderTerminate: springBack,
+      onPanResponderTerminationRequest: () => false, // do not give the gesture to ScrollView
+    })
+  ).current;
 
   return (
-    <Swipeable
-      ref={swipeRef}
-      renderLeftActions={() => renderAction("Show")}
-      renderRightActions={() => renderAction("Show")}
-      onSwipeableOpen={() => {
-        onSwipe(title); // show the modal with the item text
-        swipeRef.current?.close(); // move the item back
-      }}
-    >
-      <View style={styles.item}>
-        <Text style={styles.itemTitle}>{title}</Text>
-        <Text style={styles.itemDetails}>{details}</Text>
+    <View style={styles.swipeContainer}>
+      {/* Gray area behind the item, visible while swiping */}
+      <View style={styles.swipeAction}>
+        <Text style={styles.swipeActionText}>Show</Text>
+        <Text style={styles.swipeActionText}>Show</Text>
       </View>
-    </Swipeable>
+
+      {/* The item that moves with the finger */}
+      <Animated.View
+        style={{ transform: [{ translateX }] }}
+        {...panResponder.panHandlers}
+      >
+        <Pressable style={styles.item} onPress={() => onSwipe(title, details)}>
+          <Text style={styles.itemTitle}>{title}</Text>
+          <Text style={styles.itemDetails}>{details}</Text>
+        </Pressable>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -217,10 +317,12 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
   const { data, loading, error } = useSwapiList(resource);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedText, setSelectedText] = useState("");
+  const [selectedDetails, setSelectedDetails] = useState("");
 
-  // Called when an item is swiped
-  const showItem = (text) => {
+  // Called when an item is swiped: save the name and the details
+  const showItem = (text, details) => {
     setSelectedText(text);
+    setSelectedDetails(details);
     setModalVisible(true);
   };
 
@@ -243,7 +345,7 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
     // ScrollView lets the user scroll when the list is longer than the screen
     content = (
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-        <Text style={styles.hint}>Swipe an item left or right to see it</Text>
+        <Text style={styles.hint}>Swipe or tap an item to see it</Text>
         {data.map((item, index) => (
           // Each item fades in and slides up (animation)
           <FadeInItem key={item.url} index={index}>
@@ -260,7 +362,9 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
 
   return (
     <View style={styles.screen}>
-      {/* Search box on top of every screen */}
+      {/* Lazy loaded image on top of every screen */}
+      <LazyImage uri={IMAGES[resource]} />
+      {/* Search box under the image */}
       <SearchBar placeholder={"Search " + resource + "..."} />
       {content}
 
@@ -269,6 +373,7 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
         visible={modalVisible}
         title="You swiped:"
         text={selectedText}
+        details={selectedDetails}
         onClose={() => setModalVisible(false)}
       />
     </View>
@@ -372,7 +477,7 @@ function DrawerNavigator() {
 
 export default function App() {
   return (
-    // GestureHandlerRootView is needed for Swipeable to work
+    // GestureHandlerRootView is needed by the drawer navigation
     <GestureHandlerRootView style={{ flex: 1 }}>
       <NavigationContainer>
         {/* Pick the navigator based on the platform */}
@@ -390,6 +495,23 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: "#111",
+  },
+  // Box for the image on top of the screen
+  imageBox: {
+    width: "100%",
+    height: 160,
+    backgroundColor: "#000",
+  },
+  // Placeholder fills the box and centers the spinner
+  imagePlaceholder: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#1a1a1a",
+  },
+  image: {
+    width: "100%",
+    height: "100%",
   },
   // Centered container for loading and error states
   center: {
@@ -456,12 +578,17 @@ const styles = StyleSheet.create({
     color: "#ccc",
     marginTop: 4,
   },
-  // Area behind the item while swiping
-  swipeAction: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
+  // Wrapper for one swipeable item
+  swipeContainer: {
     backgroundColor: "#333",
+  },
+  // Area behind the item while swiping ("Show" on both sides)
+  swipeAction: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 20,
   },
   swipeActionText: {
     color: "#FFE81F",
@@ -495,6 +622,12 @@ const styles = StyleSheet.create({
   modalTitle: {
     color: "#ccc",
     fontSize: 16,
+  },
+  modalDetails: {
+    color: "#ccc",
+    fontSize: 15,
+    textAlign: "center",
+    marginBottom: 15,
   },
   modalText: {
     color: "#FFE81F",
