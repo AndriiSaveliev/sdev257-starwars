@@ -1,18 +1,19 @@
-// Module 04 Assignment 2: Star Wars Search
+// Module 05 Assignment 1: Star Wars Scroll
 // Three screens: Planets, Films, Spaceships.
-// Each screen fetches a list from the Star Wars API (SWAPI) and shows it in a FlatList.
-// Each screen has a search box on top. After the user submits the text,
-// the text is shown in a modal dialog. (Real search comes in a later assignment.)
+// Each screen fetches a list from the Star Wars API (SWAPI).
+// The list is inside a ScrollView, so the user can scroll down.
+// Each item is Swipeable: swipe it to see a modal dialog with the item text.
+// Each screen also has a search box on top (from Module 04).
 // iOS uses bottom tab navigation, Android uses drawer navigation.
 
 import "react-native-gesture-handler";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -23,6 +24,8 @@ import { NavigationContainer } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
 import { Ionicons } from "@expo/vector-icons";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import Swipeable from "react-native-gesture-handler/Swipeable";
 
 // ---------- API ----------
 
@@ -63,7 +66,31 @@ function useSwapiList(resource) {
   return { data, loading, error };
 }
 
-// ---------- Search box with modal ----------
+// ---------- Reusable modal dialog ----------
+
+// Shows a title and a text in the middle of the screen with a Close button
+function InfoModal({ visible, title, text, onClose }) {
+  return (
+    <Modal
+      visible={visible}
+      transparent={true}
+      animationType="fade"
+      onRequestClose={onClose} // Android back button
+    >
+      <View style={styles.modalBackground}>
+        <View style={styles.modalBox}>
+          <Text style={styles.modalTitle}>{title}</Text>
+          <Text style={styles.modalText}>{text}</Text>
+          <Pressable style={styles.button} onPress={onClose}>
+            <Text style={styles.buttonText}>Close</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ---------- Search box (from Module 04) ----------
 
 // Input box for a search term. When the user submits,
 // a modal dialog shows the entered text.
@@ -98,39 +125,67 @@ function SearchBar({ placeholder }) {
         onSubmitEditing={handleSubmit} // Enter key on keyboard
         returnKeyType="search"
       />
-      <Pressable style={styles.searchButton} onPress={handleSubmit}>
-        <Text style={styles.searchButtonText}>Search</Text>
+      <Pressable style={styles.button} onPress={handleSubmit}>
+        <Text style={styles.buttonText}>Search</Text>
       </Pressable>
 
-      {/* Modal dialog that shows the entered text */}
-      <Modal
+      <InfoModal
         visible={modalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={closeModal} // Android back button
-      >
-        <View style={styles.modalBackground}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>You searched for:</Text>
-            <Text style={styles.modalText}>{submitted}</Text>
-            <Pressable style={styles.searchButton} onPress={closeModal}>
-              <Text style={styles.searchButtonText}>Close</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        title="You searched for:"
+        text={submitted}
+        onClose={closeModal}
+      />
     </View>
+  );
+}
+
+// ---------- Swipeable list item ----------
+
+// One item in the list. The user can swipe it left or right.
+// When the swipe is open, onSwipe is called with the item text.
+function SwipeableItem({ title, details, onSwipe }) {
+  const swipeRef = useRef(null); // used to close the swipe after the action
+
+  // Gray area that appears behind the item while swiping
+  const renderAction = (label) => (
+    <View style={styles.swipeAction}>
+      <Text style={styles.swipeActionText}>{label}</Text>
+    </View>
+  );
+
+  return (
+    <Swipeable
+      ref={swipeRef}
+      renderLeftActions={() => renderAction("Show")}
+      renderRightActions={() => renderAction("Show")}
+      onSwipeableOpen={() => {
+        onSwipe(title); // show the modal with the item text
+        swipeRef.current?.close(); // move the item back
+      }}
+    >
+      <View style={styles.item}>
+        <Text style={styles.itemTitle}>{title}</Text>
+        <Text style={styles.itemDetails}>{details}</Text>
+      </View>
+    </Swipeable>
   );
 }
 
 // ---------- Reusable list screen ----------
 
-// Shows a loading spinner, an error, or the list of items.
-// renderDetails returns the second line of text for each item.
+// Search box on top, then a spinner, an error, or the scrollable list.
 function SwapiListScreen({ resource, titleKey, renderDetails }) {
   const { data, loading, error } = useSwapiList(resource);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [selectedText, setSelectedText] = useState("");
 
-  // Content under the search box: spinner, error, or the list
+  // Called when an item is swiped
+  const showItem = (text) => {
+    setSelectedText(text);
+    setModalVisible(true);
+  };
+
+  // Content under the search box
   let content;
   if (loading) {
     content = (
@@ -146,18 +201,19 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
       </View>
     );
   } else {
+    // ScrollView lets the user scroll when the list is longer than the screen
     content = (
-      <FlatList
-        style={styles.list}
-        data={data}
-        keyExtractor={(item) => item.url} // every SWAPI item has a unique url
-        renderItem={({ item }) => (
-          <View style={styles.item}>
-            <Text style={styles.itemTitle}>{item[titleKey]}</Text>
-            <Text style={styles.itemDetails}>{renderDetails(item)}</Text>
-          </View>
-        )}
-      />
+      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+        <Text style={styles.hint}>Swipe an item left or right to see it</Text>
+        {data.map((item) => (
+          <SwipeableItem
+            key={item.url} // every SWAPI item has a unique url
+            title={item[titleKey]}
+            details={renderDetails(item)}
+            onSwipe={showItem}
+          />
+        ))}
+      </ScrollView>
     );
   }
 
@@ -166,6 +222,14 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
       {/* Search box on top of every screen */}
       <SearchBar placeholder={"Search " + resource + "..."} />
       {content}
+
+      {/* Modal that shows the swiped item */}
+      <InfoModal
+        visible={modalVisible}
+        title="You swiped:"
+        text={selectedText}
+        onClose={() => setModalVisible(false)}
+      />
     </View>
   );
 }
@@ -267,11 +331,14 @@ function DrawerNavigator() {
 
 export default function App() {
   return (
-    <NavigationContainer>
-      {/* Pick the navigator based on the platform */}
-      {Platform.OS === "android" ? <DrawerNavigator /> : <TabNavigator />}
-      <StatusBar style="light" />
-    </NavigationContainer>
+    // GestureHandlerRootView is needed for Swipeable to work
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <NavigationContainer>
+        {/* Pick the navigator based on the platform */}
+        {Platform.OS === "android" ? <DrawerNavigator /> : <TabNavigator />}
+        <StatusBar style="light" />
+      </NavigationContainer>
+    </GestureHandlerRootView>
   );
 }
 
@@ -283,6 +350,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#111",
   },
+  // Centered container for loading and error states
+  center: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
   // Row with the input and the Search button
   searchRow: {
     flexDirection: "row",
@@ -292,22 +366,74 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1, // input takes all free space
-    height: 40,
+    height: 44,
     backgroundColor: "#222",
     color: "#fff",
     borderRadius: 8,
     paddingHorizontal: 10,
     marginRight: 8,
   },
-  searchButton: {
+  // Yellow button (Search and Close)
+  button: {
     backgroundColor: "#FFE81F",
-    paddingVertical: 10,
+    minHeight: 44, // easy to tap
+    justifyContent: "center",
     paddingHorizontal: 14,
     borderRadius: 8,
   },
-  searchButtonText: {
+  buttonText: {
     color: "#000",
     fontWeight: "bold",
+  },
+  // The scrollable list
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    paddingBottom: 20,
+  },
+  hint: {
+    color: "#888",
+    fontSize: 12,
+    textAlign: "center",
+    paddingVertical: 6,
+  },
+  // One row in the list
+  item: {
+    padding: 15,
+    backgroundColor: "#111", // needed so the swipe action is hidden behind
+    borderBottomWidth: 1,
+    borderBottomColor: "#333",
+  },
+  itemTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#FFE81F",
+  },
+  itemDetails: {
+    fontSize: 14,
+    color: "#ccc",
+    marginTop: 4,
+  },
+  // Area behind the item while swiping
+  swipeAction: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#333",
+  },
+  swipeActionText: {
+    color: "#FFE81F",
+    fontWeight: "bold",
+  },
+  info: {
+    color: "#ccc",
+    marginTop: 10,
+  },
+  error: {
+    color: "#ff6b6b",
+    fontSize: 16,
+    textAlign: "center",
   },
   // Dark see-through background behind the modal box
   modalBackground: {
@@ -334,44 +460,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: "bold",
     marginVertical: 15,
-    textAlign: "center",
-  },
-  // Centered container for loading and error states
-  center: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#111",
-    padding: 20,
-  },
-  // The list fills the screen
-  list: {
-    flex: 1,
-    backgroundColor: "#111",
-  },
-  // One row in the list
-  item: {
-    padding: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: "#333",
-  },
-  itemTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#FFE81F",
-  },
-  itemDetails: {
-    fontSize: 14,
-    color: "#ccc",
-    marginTop: 4,
-  },
-  info: {
-    color: "#ccc",
-    marginTop: 10,
-  },
-  error: {
-    color: "#ff6b6b",
-    fontSize: 16,
     textAlign: "center",
   },
 });
