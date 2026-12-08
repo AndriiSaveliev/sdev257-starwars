@@ -1,3 +1,9 @@
+// Module 06 Assignment 1: Star Wars Going Offline
+// The app checks the network with NetInfo. If there is no internet,
+// a red banner is shown on every screen with a clear message, and the
+// screen explains why the data cannot load. When the internet comes back,
+// the data loads again automatically.
+//
 // Module 05 Assignment 3: Star Wars Image
 // Each screen has a space themed image on top. The image is lazy loaded:
 // a placeholder with a spinner is shown until the image is downloaded
@@ -11,7 +17,7 @@
 // iOS uses bottom tab navigation, Android uses drawer navigation.
 
 import "react-native-gesture-handler";
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -31,6 +37,47 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
 import { Ionicons } from "@expo/vector-icons";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import NetInfo from "@react-native-community/netinfo";
+
+// ---------- Network ----------
+
+// Shares the network status with all screens.
+// true = online, false = offline, null = not known yet
+const NetworkContext = createContext(null);
+
+// Hook: listens to NetInfo and returns true, false or null
+function useNetworkStatus() {
+  const [isOnline, setIsOnline] = useState(null);
+
+  useEffect(() => {
+    // Called every time the network changes (Wi-Fi off, airplane mode, etc.)
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      // Online only if connected AND the internet is reachable
+      const online =
+        state.isConnected === true && state.isInternetReachable !== false;
+      setIsOnline(online);
+    });
+    return unsubscribe; // stop listening when the app closes
+  }, []);
+
+  return isOnline;
+}
+
+// Red banner on top of the screen when there is no internet
+function OfflineBanner() {
+  const isOnline = useContext(NetworkContext);
+  if (isOnline !== false) {
+    return null; // show nothing when online
+  }
+  return (
+    <View style={styles.offlineBanner}>
+      <Ionicons name="cloud-offline-outline" size={18} color="#fff" />
+      <Text style={styles.offlineBannerText}>
+        No internet connection. Check your Wi-Fi or mobile data.
+      </Text>
+    </View>
+  );
+}
 
 // ---------- API ----------
 
@@ -55,18 +102,33 @@ async function fetchResource(resource) {
   throw new Error("Could not load data from the Star Wars API.");
 }
 
-// Custom hook: loads a list and keeps loading and error state
-function useSwapiList(resource) {
+// Custom hook: loads a list and keeps loading and error state.
+// It does not try to load when the device is offline,
+// and it loads again when the internet comes back.
+function useSwapiList(resource, isOnline) {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (isOnline === null) {
+      return; // wait until we know the network status
+    }
+    if (isOnline === false) {
+      setLoading(false); // offline: do not fetch
+      return;
+    }
+    if (data.length > 0) {
+      return; // data is already loaded
+    }
+    // Online: load the data
+    setLoading(true);
+    setError(null);
     fetchResource(resource)
       .then((results) => setData(results))
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [resource]);
+  }, [resource, isOnline]); // run again when the network status changes
 
   return { data, loading, error };
 }
@@ -314,7 +376,8 @@ function SwipeableItem({ title, details, onSwipe }) {
 
 // Search box on top, then a spinner, an error, or the scrollable list.
 function SwapiListScreen({ resource, titleKey, renderDetails }) {
-  const { data, loading, error } = useSwapiList(resource);
+  const isOnline = useContext(NetworkContext); // network status
+  const { data, loading, error } = useSwapiList(resource, isOnline);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedText, setSelectedText] = useState("");
   const [selectedDetails, setSelectedDetails] = useState("");
@@ -328,7 +391,19 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
 
   // Content under the search box
   let content;
-  if (loading) {
+  if (isOnline === false && data.length === 0) {
+    // Offline and nothing loaded yet: explain the problem to the user
+    content = (
+      <View style={styles.center}>
+        <Ionicons name="cloud-offline-outline" size={64} color="#FFE81F" />
+        <Text style={styles.offlineTitle}>You are offline</Text>
+        <Text style={styles.info}>
+          The {resource} list needs an internet connection. Please connect to
+          Wi-Fi or mobile data. The list will load again by itself.
+        </Text>
+      </View>
+    );
+  } else if (loading) {
     content = (
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#FFE81F" />
@@ -362,6 +437,8 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
 
   return (
     <View style={styles.screen}>
+      {/* Red banner when there is no internet */}
+      <OfflineBanner />
       {/* Lazy loaded image on top of every screen */}
       <LazyImage uri={IMAGES[resource]} />
       {/* Search box under the image */}
@@ -476,15 +553,20 @@ function DrawerNavigator() {
 // ---------- App ----------
 
 export default function App() {
+  const isOnline = useNetworkStatus(); // check the network for the whole app
+
   return (
-    // GestureHandlerRootView is needed by the drawer navigation
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <NavigationContainer>
-        {/* Pick the navigator based on the platform */}
-        {Platform.OS === "android" ? <DrawerNavigator /> : <TabNavigator />}
-        <StatusBar style="light" />
-      </NavigationContainer>
-    </GestureHandlerRootView>
+    // Share the network status with all screens
+    <NetworkContext.Provider value={isOnline}>
+      {/* GestureHandlerRootView is needed by the drawer navigation */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <NavigationContainer>
+          {/* Pick the navigator based on the platform */}
+          {Platform.OS === "android" ? <DrawerNavigator /> : <TabNavigator />}
+          <StatusBar style="light" />
+        </NavigationContainer>
+      </GestureHandlerRootView>
+    </NetworkContext.Provider>
   );
 }
 
@@ -512,6 +594,27 @@ const styles = StyleSheet.create({
   image: {
     width: "100%",
     height: "100%",
+  },
+  // Red banner shown when offline
+  offlineBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#b00020",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  offlineBannerText: {
+    color: "#fff",
+    fontWeight: "bold",
+    marginLeft: 8,
+    flexShrink: 1,
+  },
+  offlineTitle: {
+    color: "#FFE81F",
+    fontSize: 22,
+    fontWeight: "bold",
+    marginTop: 10,
   },
   // Centered container for loading and error states
   center: {
@@ -597,6 +700,7 @@ const styles = StyleSheet.create({
   info: {
     color: "#ccc",
     marginTop: 10,
+    textAlign: "center",
   },
   error: {
     color: "#ff6b6b",
