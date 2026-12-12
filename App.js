@@ -1,3 +1,8 @@
+// Module 07 Assignment 1: Star Wars Details Page
+// On the Planets screen, swipe an item LEFT to open the Planet Details page.
+// The details page shows most of the data from the API for that planet.
+// (Swipe right or tap still shows the modal dialog.)
+//
 // Module 07 Assignment: Star Wars Search
 // The search box on top of each screen now filters the list.
 // The list shows only items whose name (or details) contains the search text.
@@ -305,7 +310,7 @@ function FadeInItem({ index, children }) {
 // A tap on the item also shows the modal (helpful in the web preview).
 const SWIPE_DISTANCE = 80; // how far (px) the user must swipe
 
-function SwipeableItem({ title, details, onSwipe }) {
+function SwipeableItem({ item, title, details, onSwipe, onSwipeLeft }) {
   const translateX = useRef(new Animated.Value(0)).current; // item position
 
   // Keep the newest onSwipe and title for the PanResponder callbacks
@@ -315,6 +320,10 @@ function SwipeableItem({ title, details, onSwipe }) {
   titleRef.current = title;
   const detailsRef = useRef(details);
   detailsRef.current = details;
+  const itemRef = useRef(item);
+  itemRef.current = item;
+  const onSwipeLeftRef = useRef(onSwipeLeft); // optional: swipe left action
+  onSwipeLeftRef.current = onSwipeLeft;
 
   // Move the item back to its start position
   const springBack = () => {
@@ -335,7 +344,10 @@ function SwipeableItem({ title, details, onSwipe }) {
       },
       // Finger is up: check the distance
       onPanResponderRelease: (_, gesture) => {
-        if (Math.abs(gesture.dx) > SWIPE_DISTANCE) {
+        if (gesture.dx < -SWIPE_DISTANCE && onSwipeLeftRef.current) {
+          // Swipe LEFT: open the details page (only where it is set)
+          onSwipeLeftRef.current(itemRef.current);
+        } else if (Math.abs(gesture.dx) > SWIPE_DISTANCE) {
           onSwipeRef.current(titleRef.current, detailsRef.current); // show the modal
         }
         springBack();
@@ -370,7 +382,8 @@ function SwipeableItem({ title, details, onSwipe }) {
 // ---------- Reusable list screen ----------
 
 // Search box on top, then a spinner, an error, or the scrollable list.
-function SwapiListScreen({ resource, titleKey, renderDetails }) {
+// onItemSwipeLeft is optional: if set, swipe left calls it with the item.
+function SwapiListScreen({ resource, titleKey, renderDetails, onItemSwipeLeft }) {
   const isOnline = useContext(NetworkContext); // network status
   const { data, loading, error } = useSwapiList(resource, isOnline);
   const [modalVisible, setModalVisible] = useState(false);
@@ -421,7 +434,9 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
         <Text style={styles.hint}>
           {query.trim() === ""
-            ? "Swipe or tap an item to see it"
+            ? onItemSwipeLeft
+              ? "Swipe left to open details. Tap to see a summary."
+              : "Swipe or tap an item to see it"
             : `Found ${shownItems.length} of ${data.length}`}
         </Text>
         {/* Message when nothing matches the search */}
@@ -432,9 +447,11 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
           // Each item fades in and slides up (animation)
           <FadeInItem key={item.url} index={index}>
             <SwipeableItem
+              item={item}
               title={item[titleKey]}
               details={renderDetails(item)}
               onSwipe={showItem}
+              onSwipeLeft={onItemSwipeLeft}
             />
           </FadeInItem>
         ))}
@@ -470,15 +487,124 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
 
 // ---------- Screens ----------
 
-// Planets screen: data from SWAPI Planets
-function PlanetsScreen() {
+// Planets screen: data from SWAPI Planets.
+// Swipe left on a planet to open its details page.
+function PlanetsScreen({ navigation }) {
   return (
     <SwapiListScreen
       resource="planets"
       titleKey="name"
       renderDetails={(p) => `Climate: ${p.climate} | Population: ${p.population}`}
+      onItemSwipeLeft={(planet) => navigation.navigate("PlanetDetails", { planet })}
     />
   );
+}
+
+// ---------- Planet details page ----------
+
+// Makes API values easy to read: "unknown" stays as is,
+// numbers get commas (200000 -> 200,000) and an optional unit.
+function formatValue(value, unit = "") {
+  if (value === undefined || value === null || value === "" || value === "unknown") {
+    return "Unknown";
+  }
+  const number = Number(value);
+  if (!isNaN(number)) {
+    return number.toLocaleString("en-US") + (unit ? " " + unit : "");
+  }
+  // Text like "arid, temperate": first letter big
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+// One row in a card: label on the left, value on the right
+function DetailRow({ icon, label, value }) {
+  return (
+    <View style={styles.detailRow}>
+      <Ionicons name={icon} size={20} color="#FFE81F" style={styles.detailIcon} />
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
+    </View>
+  );
+}
+
+// A card with a title and some rows
+function DetailCard({ title, children }) {
+  return (
+    <View style={styles.detailCard}>
+      <Text style={styles.detailCardTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+// Details page for one planet. The planet object comes from the list
+// through navigation params, so no second API call is needed.
+function PlanetDetailsScreen({ route, navigation }) {
+  const planet = route.params?.planet;
+
+  // Safety check: page opened without a planet
+  if (!planet) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.error}>No planet selected.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.detailContent}>
+      <LazyImage uri={IMAGES.planets} />
+
+      {/* Big title with short summary */}
+      <View style={styles.detailHeader}>
+        <Text style={styles.detailTitle}>{planet.name}</Text>
+        <Text style={styles.detailSubtitle}>
+          {formatValue(planet.climate)} climate, {formatValue(planet.terrain)} terrain
+        </Text>
+      </View>
+
+      {/* Groups of related data, so the page is easy to scan */}
+      <DetailCard title="Physical">
+        <DetailRow icon="resize-outline" label="Diameter" value={formatValue(planet.diameter, "km")} />
+        <DetailRow icon="arrow-down-outline" label="Gravity" value={formatValue(planet.gravity)} />
+        <DetailRow icon="water-outline" label="Surface water" value={formatValue(planet.surface_water, "%")} />
+        <DetailRow icon="leaf-outline" label="Terrain" value={formatValue(planet.terrain)} />
+      </DetailCard>
+
+      <DetailCard title="Climate and Time">
+        <DetailRow icon="partly-sunny-outline" label="Climate" value={formatValue(planet.climate)} />
+        <DetailRow icon="sync-outline" label="Day length" value={formatValue(planet.rotation_period, "hours")} />
+        <DetailRow icon="planet-outline" label="Year length" value={formatValue(planet.orbital_period, "days")} />
+      </DetailCard>
+
+      <DetailCard title="People and Movies">
+        <DetailRow icon="people-outline" label="Population" value={formatValue(planet.population)} />
+        <DetailRow icon="person-outline" label="Known residents" value={String(planet.residents?.length ?? 0)} />
+        <DetailRow icon="film-outline" label="Appears in films" value={String(planet.films?.length ?? 0)} />
+      </DetailCard>
+
+      {/* Big, easy to tap back button (at least 44 points high) */}
+      <Pressable style={[styles.button, styles.backButton]} onPress={() => navigation.navigate("Planets")}>
+        <Text style={styles.buttonText}>Back to Planets</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+// Header options for the details page: planet name and a back arrow
+function detailsOptions({ route, navigation }) {
+  return {
+    title: route.params?.planet?.name ?? "Planet",
+    headerLeft: () => (
+      <Pressable
+        onPress={() => navigation.navigate("Planets")}
+        style={styles.headerBack}
+        hitSlop={10} // bigger touch area
+      >
+        <Ionicons name="arrow-back" size={24} color="#FFE81F" />
+      </Pressable>
+    ),
+  };
 }
 
 // Films screen: data from SWAPI Films
@@ -535,6 +661,16 @@ function TabNavigator() {
       <Tab.Screen name="Planets" component={PlanetsScreen} />
       <Tab.Screen name="Films" component={FilmsScreen} />
       <Tab.Screen name="Spaceships" component={SpaceshipsScreen} />
+      {/* Details page: hidden from the tab bar, opened by swipe left */}
+      <Tab.Screen
+        name="PlanetDetails"
+        component={PlanetDetailsScreen}
+        options={(props) => ({
+          ...detailsOptions(props),
+          tabBarButton: () => null, // no tab button for this page
+          tabBarItemStyle: { display: "none" },
+        })}
+      />
     </Tab.Navigator>
   );
 }
@@ -557,6 +693,15 @@ function DrawerNavigator() {
       <Drawer.Screen name="Planets" component={PlanetsScreen} />
       <Drawer.Screen name="Films" component={FilmsScreen} />
       <Drawer.Screen name="Spaceships" component={SpaceshipsScreen} />
+      {/* Details page: hidden from the menu, opened by swipe left */}
+      <Drawer.Screen
+        name="PlanetDetails"
+        component={PlanetDetailsScreen}
+        options={(props) => ({
+          ...detailsOptions(props),
+          drawerItemStyle: { display: "none" }, // not shown in the menu
+        })}
+      />
     </Drawer.Navigator>
   );
 }
@@ -605,6 +750,67 @@ const styles = StyleSheet.create({
   image: {
     width: "100%",
     height: "100%",
+  },
+  // ----- Details page -----
+  detailContent: {
+    paddingBottom: 30,
+  },
+  detailHeader: {
+    padding: 20,
+    alignItems: "center",
+  },
+  detailTitle: {
+    color: "#FFE81F",
+    fontSize: 32,
+    fontWeight: "bold",
+  },
+  detailSubtitle: {
+    color: "#ccc",
+    fontSize: 15,
+    marginTop: 6,
+    textAlign: "center",
+  },
+  detailCard: {
+    backgroundColor: "#1c1c1c",
+    marginHorizontal: 16,
+    marginBottom: 16,
+    borderRadius: 12,
+    padding: 16,
+  },
+  detailCardTitle: {
+    color: "#FFE81F",
+    fontSize: 18,
+    fontWeight: "bold",
+    marginBottom: 8,
+  },
+  detailRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44, // comfortable row height
+    borderBottomWidth: 1,
+    borderBottomColor: "#2c2c2c",
+  },
+  detailIcon: {
+    width: 30,
+  },
+  detailLabel: {
+    color: "#aaa",
+    fontSize: 15,
+    flex: 1,
+  },
+  detailValue: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "600",
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  backButton: {
+    marginHorizontal: 16,
+    alignItems: "center",
+  },
+  headerBack: {
+    paddingHorizontal: 12,
   },
   // Red banner shown when offline
   offlineBanner: {
