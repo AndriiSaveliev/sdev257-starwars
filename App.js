@@ -1,3 +1,8 @@
+// Module 07 Assignment: Star Wars Search
+// The search box on top of each screen now filters the list.
+// The list shows only items whose name (or details) contains the search text.
+// Filtering happens while the user types; the Clear button shows all items again.
+//
 // Module 06 Assignment 1: Star Wars Going Offline
 // The app checks the network with NetInfo. If there is no internet,
 // a red banner is shown on every screen with a clear message, and the
@@ -159,53 +164,43 @@ function InfoModal({ visible, title, text, details, onClose }) {
   );
 }
 
-// ---------- Search box (from Module 04) ----------
+// ---------- Search box ----------
 
-// Input box for a search term. When the user submits,
-// a modal dialog shows the entered text.
-function SearchBar({ placeholder }) {
-  const [text, setText] = useState(""); // text in the input
-  const [submitted, setSubmitted] = useState(""); // text shown in the modal
-  const [modalVisible, setModalVisible] = useState(false);
-
-  // Called when the user presses Enter or the Search button
-  const handleSubmit = () => {
-    if (text.trim() === "") {
-      return; // do nothing for empty text
-    }
-    setSubmitted(text.trim());
-    setModalVisible(true);
-  };
-
-  // Close the modal and clear the input
-  const closeModal = () => {
-    setModalVisible(false);
-    setText("");
-  };
-
+// Controlled input for the search text.
+// The parent screen keeps the text and uses it to filter the list.
+function SearchBar({ placeholder, value, onChangeText }) {
   return (
     <View style={styles.searchRow}>
       <TextInput
         style={styles.searchInput}
         placeholder={placeholder}
         placeholderTextColor="#888"
-        value={text}
-        onChangeText={setText}
-        onSubmitEditing={handleSubmit} // Enter key on keyboard
+        value={value}
+        onChangeText={onChangeText} // filter while typing
         returnKeyType="search"
+        autoCorrect={false}
+        autoCapitalize="none"
       />
-      <Pressable style={styles.button} onPress={handleSubmit}>
-        <Text style={styles.buttonText}>Search</Text>
+      {/* Clear button: empty the search and show all items */}
+      <Pressable style={styles.button} onPress={() => onChangeText("")}>
+        <Text style={styles.buttonText}>Clear</Text>
       </Pressable>
-
-      <InfoModal
-        visible={modalVisible}
-        title="You searched for:"
-        text={submitted}
-        onClose={closeModal}
-      />
     </View>
   );
+}
+
+// Returns only the items that match the search text.
+// Search is not case sensitive and checks the name and the details.
+function filterItems(items, query, titleKey, renderDetails) {
+  const text = query.trim().toLowerCase();
+  if (text === "") {
+    return items; // empty search: show everything
+  }
+  return items.filter((item) => {
+    const name = String(item[titleKey]).toLowerCase();
+    const details = renderDetails(item).toLowerCase();
+    return name.includes(text) || details.includes(text);
+  });
 }
 
 // ---------- Images ----------
@@ -381,6 +376,10 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedText, setSelectedText] = useState("");
   const [selectedDetails, setSelectedDetails] = useState("");
+  const [query, setQuery] = useState(""); // search text
+
+  // Items that match the search text
+  const shownItems = filterItems(data, query, titleKey, renderDetails);
 
   // Called when an item is swiped: save the name and the details
   const showItem = (text, details) => {
@@ -420,8 +419,16 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
     // ScrollView lets the user scroll when the list is longer than the screen
     content = (
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-        <Text style={styles.hint}>Swipe or tap an item to see it</Text>
-        {data.map((item, index) => (
+        <Text style={styles.hint}>
+          {query.trim() === ""
+            ? "Swipe or tap an item to see it"
+            : `Found ${shownItems.length} of ${data.length}`}
+        </Text>
+        {/* Message when nothing matches the search */}
+        {shownItems.length === 0 && (
+          <Text style={styles.noResults}>No results for "{query.trim()}"</Text>
+        )}
+        {shownItems.map((item, index) => (
           // Each item fades in and slides up (animation)
           <FadeInItem key={item.url} index={index}>
             <SwipeableItem
@@ -442,7 +449,11 @@ function SwapiListScreen({ resource, titleKey, renderDetails }) {
       {/* Lazy loaded image on top of every screen */}
       <LazyImage uri={IMAGES[resource]} />
       {/* Search box under the image */}
-      <SearchBar placeholder={"Search " + resource + "..."} />
+      <SearchBar
+        placeholder={"Search " + resource + "..."}
+        value={query}
+        onChangeText={setQuery}
+      />
       {content}
 
       {/* Modal that shows the swiped item */}
@@ -657,6 +668,12 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: 20,
+  },
+  noResults: {
+    color: "#ccc",
+    fontSize: 16,
+    textAlign: "center",
+    marginTop: 30,
   },
   hint: {
     color: "#888",
